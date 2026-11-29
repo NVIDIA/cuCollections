@@ -15,6 +15,7 @@
 #include <thrust/sequence.h>
 
 #include <catch2/catch_template_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 TEMPLATE_TEST_CASE_SIG("dynamic_map: unique sequence",
                        "",
@@ -125,8 +126,9 @@ TEMPLATE_TEST_CASE_SIG("dynamic_map: small initial capacity grows on insert",
                        (int64_t, int64_t))
 {
   // The initial submap's load-factor capacity is below the dynamic map's minimum insert size, so
-  // reserve() must add submaps rather than overfill the first one.
-  constexpr std::size_t initial_capacity{1'000};
+  // reserve() must add submaps rather than overfill the first one. A zero initial capacity must
+  // still grow instead of adding empty submaps forever.
+  auto const initial_capacity = GENERATE(std::size_t{0}, std::size_t{1'000});
   constexpr std::size_t num_keys{50'000};
 
   cuco::dynamic_map<Key, T> map{

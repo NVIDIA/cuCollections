@@ -306,7 +306,11 @@ void dynamic_map<Key, T, Extent, Scope, KeyEqual, ProbingScheme, Allocator, Stor
     if (submap_idx < submaps_.size()) {
       submap_capacity = submaps_[submap_idx]->capacity();
     } else {
-      submap_capacity = capacity_;
+      // A new submap must be able to take inserts, or a zero or tiny `capacity_` would keep adding
+      // submaps that contribute nothing and this loop would never exit.
+      auto const min_submap_capacity =
+        2 * static_cast<size_type>(static_cast<float>(min_insert_size_) / max_load_factor_);
+      submap_capacity = std::max(capacity_, min_submap_capacity);
 
       if (has_erased_key) {
         submaps_.push_back(std::make_unique<map_type>(submap_capacity,
@@ -330,7 +334,7 @@ void dynamic_map<Key, T, Extent, Scope, KeyEqual, ProbingScheme, Allocator, Stor
                                                       alloc_,
                                                       stream));
       }
-      capacity_ *= 2;
+      capacity_ = 2 * submap_capacity;
     }
 
     // A submap whose load-factor capacity is below `min_insert_size_` contributes nothing. The
