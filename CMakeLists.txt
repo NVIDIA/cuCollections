@@ -4,15 +4,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # cmake-format: on
 #=============================================================================
-cmake_minimum_required(VERSION 3.23.1 FATAL_ERROR)
+cmake_minimum_required(VERSION 4.0 FATAL_ERROR)
 
-set(rapids-cmake-branch "main")
-if(NOT EXISTS ${CMAKE_CURRENT_BINARY_DIR}/CUCO_RAPIDS.cmake)
-    file(DOWNLOAD
-      https://raw.githubusercontent.com/rapidsai/rapids-cmake/${rapids-cmake-branch}/RAPIDS.cmake
-         ${CMAKE_CURRENT_BINARY_DIR}/CUCO_RAPIDS.cmake)
+if(NOT (rapids-cmake-branch OR rapids-cmake-version))
+  set(rapids-cmake-branch "main")
 endif()
-include(${CMAKE_CURRENT_BINARY_DIR}/CUCO_RAPIDS.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/RAPIDS.cmake)
 
 include(rapids-cmake)
 include(rapids-cpm)
