@@ -8,7 +8,7 @@
 #include <cuco/detail/error.hpp>
 #include <cuco/detail/utility/cuda.cuh>
 
-#include <cuda/stream_ref>
+#include <cuda/stream>
 
 #include <cstdint>
 
