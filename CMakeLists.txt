@@ -6,13 +6,18 @@
 #=============================================================================
 cmake_minimum_required(VERSION 3.23.1 FATAL_ERROR)
 
-set(rapids-cmake-branch "main")
-if(NOT EXISTS ${CMAKE_CURRENT_BINARY_DIR}/CUCO_RAPIDS.cmake)
-    file(DOWNLOAD
-      https://raw.githubusercontent.com/rapidsai/rapids-cmake/${rapids-cmake-branch}/RAPIDS.cmake
-         ${CMAKE_CURRENT_BINARY_DIR}/CUCO_RAPIDS.cmake)
+# Reuse the parent project's rapids-cmake when built as a subproject
+include(FetchContent)
+FetchContent_GetProperties(rapids-cmake)
+if(NOT rapids-cmake_POPULATED)
+  set(rapids-cmake-branch "main")
+  if(NOT EXISTS ${CMAKE_CURRENT_BINARY_DIR}/CUCO_RAPIDS.cmake)
+      file(DOWNLOAD
+        https://raw.githubusercontent.com/rapidsai/rapids-cmake/${rapids-cmake-branch}/RAPIDS.cmake
+           ${CMAKE_CURRENT_BINARY_DIR}/CUCO_RAPIDS.cmake)
+  endif()
+  include(${CMAKE_CURRENT_BINARY_DIR}/CUCO_RAPIDS.cmake)
 endif()
-include(${CMAKE_CURRENT_BINARY_DIR}/CUCO_RAPIDS.cmake)
 
 include(rapids-cmake)
 include(rapids-cpm)
