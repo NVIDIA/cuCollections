@@ -29,7 +29,7 @@ void test_multiplicity_two(Map& map, std::size_t num_items)
   auto const keys_begin = cuda::counting_iterator<Key>{0};
   // multiplicity = 2
   auto const pairs_begin = cuda::make_transform_iterator(
-    keys_begin, cuda::proclaim_return_type<cuco::pair<Key, Value>>([] __device__(auto i) {
+    keys_begin, cuda::proclaim_return_type<cuco::pair<Key, Value>>([] __host__ __device__(Key i) {
       return cuco::pair<Key, Value>{i / 2, i};
     }));
 

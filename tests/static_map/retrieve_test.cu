@@ -34,7 +34,7 @@ void test_unique_sequence(Map& map, size_type num_keys)
   auto pairs_begin = cuda::make_transform_iterator(
     cuda::make_counting_iterator<size_type>(0),
     cuda::proclaim_return_type<cuco::pair<Key, Value>>(
-      [] __device__(auto i) { return cuco::pair<Key, Value>{i, i}; }));
+      [] __host__ __device__(size_type i) { return cuco::pair<Key, Value>{i, i}; }));
 
   thrust::device_vector<cuco::pair<Key, Value>> d_results(num_keys);
   auto output_begin = d_results.begin();

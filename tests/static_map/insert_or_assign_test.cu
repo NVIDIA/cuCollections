@@ -53,7 +53,7 @@ void test_insert_or_assign(Map& map, size_type num_keys)
 
   auto gold_values_begin = cuda::make_transform_iterator(
     cuda::counting_iterator<size_type>(0),
-    cuda::proclaim_return_type<size_type>([] __device__(auto i) { return i * 2; }));
+    cuda::proclaim_return_type<size_type>([] __host__ __device__(size_type i) { return i * 2; }));
 
   thrust::sort(thrust::device, d_values.begin(), d_values.end());
   REQUIRE(thrust::equal(thrust::device,

@@ -85,7 +85,7 @@ void test_unique_sequence(Map& map, size_type num_keys)
 
   SECTION("Conditional find should return valid values on even inputs.")
   {
-    auto gold_fn = cuda::proclaim_return_type<Value>([] __device__(auto const& i) {
+    auto gold_fn = cuda::proclaim_return_type<Value>([] __host__ __device__(Key i) {
       return i % 2 == 0 ? static_cast<Value>(i) : Value{SENTINEL};
     });
 

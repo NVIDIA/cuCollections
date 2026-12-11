@@ -72,7 +72,7 @@ void test_multimap_find(Map& map, size_type num_keys)
     auto found_results = thrust::device_vector<Key>(num_keys);
     auto is_even =
       cuda::proclaim_return_type<bool>([] __device__(auto const& i) { return i % 2 == 0; });
-    auto gold_fn = cuda::proclaim_return_type<Value>([] __device__(auto const& i) {
+    auto gold_fn = cuda::proclaim_return_type<Value>([] __host__ __device__(Key i) {
       return i % 2 == 0 ? static_cast<Value>(i) * 2 : Value{VAL_SENTINEL};
     });
 

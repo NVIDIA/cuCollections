@@ -22,6 +22,12 @@
 
 #include <limits>
 
+template <class Key>
+struct divide_by {
+  std::size_t divisor;
+  __host__ __device__ Key operator()(Key i) const { return static_cast<Key>(i / divisor); }
+};
+
 template <class Container>
 void test_multiplicity(Container& container, std::size_t num_keys, std::size_t multiplicity)
 {
@@ -37,11 +43,8 @@ void test_multiplicity(Container& container, std::size_t num_keys, std::size_t m
   thrust::device_vector<key_type> probed_keys(num_actual_keys);
   thrust::device_vector<key_type> matched_keys(num_actual_keys);
 
-  auto const keys_begin = cuda::make_transform_iterator(
-    cuda::counting_iterator<key_type>(0),
-    cuda::proclaim_return_type<key_type>([multiplicity] __device__(auto const& i) {
-      return static_cast<key_type>(i / multiplicity);
-    }));
+  auto const keys_begin = cuda::make_transform_iterator(cuda::counting_iterator<key_type>(0),
+                                                        divide_by<key_type>{multiplicity});
 
   container.insert(keys_begin, keys_begin + num_actual_keys);
   REQUIRE(container.size() == num_actual_keys);

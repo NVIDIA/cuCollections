@@ -75,7 +75,7 @@ void test_retrieve(Map& map, std::size_t num_items)
       });
 
     auto const gold_begin = cuda::make_transform_iterator(
-      keys_begin, cuda::proclaim_return_type<cuco::pair<Key, Value>>([] __device__(auto i) {
+      keys_begin, cuda::proclaim_return_type<cuco::pair<Key, Value>>([] __host__ __device__(Key i) {
         return cuco::pair<Key, Value>{(i / 2) * 2, (i / 2) * 2};
       }));
     REQUIRE(thrust::equal(thrust::device,

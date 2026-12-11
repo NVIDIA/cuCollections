@@ -117,7 +117,7 @@ void test_unique_sequence(Set& set, size_type num_keys)
   {
     auto found_results = thrust::device_vector<Key>(num_keys);
     auto gold_fn       = cuda::proclaim_return_type<Key>(
-      [] __device__(auto const& i) { return i % 2 == 0 ? static_cast<Key>(i) : Key{SENTINEL}; });
+      [] __host__ __device__(Key i) { return i % 2 == 0 ? static_cast<Key>(i) : Key{SENTINEL}; });
 
     set.find_if(keys_begin,
                 keys_begin + num_keys,
