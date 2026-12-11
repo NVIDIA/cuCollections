@@ -4,6 +4,7 @@
  */
 
 #include <cuco/detail/__config>
+#include <cuco/detail/error.hpp>
 #include <cuco/static_multimap.cuh>
 
 #include <cuda/atomic>

@@ -10,6 +10,7 @@
 // own coverage.
 
 #include <cuco/bloom_filter.cuh>
+#include <cuco/detail/error.hpp>
 
 #include <cuda/functional>
 #include <cuda/std/functional>

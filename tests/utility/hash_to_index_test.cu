@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <cuco/detail/error.hpp>
 #include <cuco/detail/utils.cuh>
 
 #include <cuda/std/array>
