@@ -12,6 +12,7 @@
 #include <cuco/bloom_filter.cuh>
 #include <cuco/detail/error.hpp>
 
+#include <cuda/functional>
 #include <thrust/count.h>
 #include <thrust/device_vector.h>
 #include <thrust/equal.h>
@@ -25,11 +26,13 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <tuple>
 #include <type_traits>
+#include <utility>
 
 TEST_CASE("bloom_filter: word byte selection", "")
 {
-  using hash_type      = cuco::xxhash_64<int32_t>;
+  using hash_type      = cuda::hash<int32_t>;
   using default_policy = cuco::bloom_filter_policy<int32_t>;
   using wide_policy    = cuco::bloom_filter_policy<int32_t, hash_type, 8>;
   using legacy_default_policy =
@@ -51,11 +54,11 @@ TEMPLATE_TEST_CASE_SIG(
   "bloom_filter: bitset is invariant under (AddH, AddV) layout permutations",
   "",
   ((class AltPolicy), AltPolicy),
-  (cuco::bloom_filter_policy<int32_t, cuco::xxhash_64<int32_t>, 4, 8, 8, 1, 8, 1, 8>),
-  (cuco::bloom_filter_policy<int32_t, cuco::xxhash_64<int32_t>, 4, 8, 8, 2, 4, 1, 8>),
-  (cuco::bloom_filter_policy<int32_t, cuco::xxhash_64<int32_t>, 4, 8, 8, 4, 2, 1, 8>),
-  (cuco::bloom_filter_policy<int32_t, cuco::xxhash_64<int32_t>, 4, 8, 8, 2, 2, 1, 8>),
-  (cuco::bloom_filter_policy<int32_t, cuco::xxhash_64<int32_t>, 4, 8, 8, 4, 1, 1, 8>))
+  (cuco::bloom_filter_policy<int32_t, cuda::hash<int32_t>, 4, 8, 8, 1, 8, 1, 8>),
+  (cuco::bloom_filter_policy<int32_t, cuda::hash<int32_t>, 4, 8, 8, 2, 4, 1, 8>),
+  (cuco::bloom_filter_policy<int32_t, cuda::hash<int32_t>, 4, 8, 8, 4, 2, 1, 8>),
+  (cuco::bloom_filter_policy<int32_t, cuda::hash<int32_t>, 4, 8, 8, 2, 2, 1, 8>),
+  (cuco::bloom_filter_policy<int32_t, cuda::hash<int32_t>, 4, 8, 8, 4, 1, 1, 8>))
 {
   using Key            = int32_t;
   using default_policy = cuco::bloom_filter_policy<Key>;
@@ -86,11 +89,11 @@ TEMPLATE_TEST_CASE_SIG(
   "bloom_filter: contains results are invariant under (ContainsH, ContainsV) permutations",
   "",
   ((class AltPolicy), AltPolicy),
-  (cuco::bloom_filter_policy<int32_t, cuco::xxhash_64<int32_t>, 4, 8, 8, 8, 1, 8, 1>),
-  (cuco::bloom_filter_policy<int32_t, cuco::xxhash_64<int32_t>, 4, 8, 8, 8, 1, 2, 4>),
-  (cuco::bloom_filter_policy<int32_t, cuco::xxhash_64<int32_t>, 4, 8, 8, 8, 1, 4, 2>),
-  (cuco::bloom_filter_policy<int32_t, cuco::xxhash_64<int32_t>, 4, 8, 8, 8, 1, 2, 2>),
-  (cuco::bloom_filter_policy<int32_t, cuco::xxhash_64<int32_t>, 4, 8, 8, 8, 1, 1, 4>))
+  (cuco::bloom_filter_policy<int32_t, cuda::hash<int32_t>, 4, 8, 8, 8, 1, 8, 1>),
+  (cuco::bloom_filter_policy<int32_t, cuda::hash<int32_t>, 4, 8, 8, 8, 1, 2, 4>),
+  (cuco::bloom_filter_policy<int32_t, cuda::hash<int32_t>, 4, 8, 8, 8, 1, 4, 2>),
+  (cuco::bloom_filter_policy<int32_t, cuda::hash<int32_t>, 4, 8, 8, 8, 1, 2, 2>),
+  (cuco::bloom_filter_policy<int32_t, cuda::hash<int32_t>, 4, 8, 8, 8, 1, 1, 4>))
 {
   using Key            = int32_t;
   using default_policy = cuco::bloom_filter_policy<Key>;
@@ -121,6 +124,86 @@ TEMPLATE_TEST_CASE_SIG(
 
   REQUIRE(thrust::equal(
     thrust::device, result_default.begin(), result_default.end(), result_alt.begin()));
+}
+
+namespace {
+// 32-bit words, `Words` words per block. Each test sets the layouts, the pattern bits and
+// FastL2Add.
+template <std::uint32_t Words,
+          std::uint32_t PatternBits,
+          std::uint32_t AddH,
+          std::uint32_t AddV,
+          std::uint32_t ContainsH,
+          std::uint32_t ContainsV,
+          bool FastL2Add = false>
+using layout_policy = cuco::bloom_filter_policy<int32_t,
+                                                cuda::hash<int32_t>,
+                                                4,
+                                                Words,
+                                                PatternBits,
+                                                AddH,
+                                                AddV,
+                                                ContainsH,
+                                                ContainsV,
+                                                false,
+                                                false,
+                                                false,
+                                                FastL2Add>;
+}  // namespace
+
+// Reference: one thread per key for add and contains. Alternatives mix cooperative add and
+// contains layouts, several bits per word, uneven pattern bits and 64-byte blocks.
+using mixed_layout_cases = std::tuple<
+  std::pair<layout_policy<8, 16, 1, 8, 1, 8>, layout_policy<8, 16, 4, 2, 2, 2>>,
+  std::pair<layout_policy<8, 16, 1, 8, 1, 8>, layout_policy<8, 16, 8, 1, 4, 1>>,
+  std::pair<layout_policy<8, 12, 1, 8, 1, 8>, layout_policy<8, 12, 8, 1, 2, 4>>,
+  std::pair<layout_policy<8, 12, 1, 8, 1, 8>, layout_policy<8, 12, 2, 2, 4, 2>>,
+  std::pair<layout_policy<16, 16, 1, 16, 1, 16>, layout_policy<16, 16, 16, 1, 4, 4>>,
+  std::pair<layout_policy<16, 16, 1, 16, 1, 16>, layout_policy<16, 16, 8, 1, 2, 8>>,
+  std::pair<layout_policy<16, 32, 1, 16, 1, 16>, layout_policy<16, 32, 16, 1, 2, 8>>,
+  std::pair<layout_policy<16, 16, 1, 16, 1, 16, true>, layout_policy<16, 16, 16, 1, 4, 4, true>>>;
+
+TEMPLATE_LIST_TEST_CASE("bloom_filter: bitset and contains are invariant under mixed layouts",
+                        "",
+                        mixed_layout_cases)
+{
+  using Key          = int32_t;
+  using filter_ref_t = cuco::bloom_filter<Key,
+                                          cuco::extent<std::size_t>,
+                                          cuda::thread_scope_device,
+                                          typename TestType::first_type>;
+  using filter_alt_t = cuco::bloom_filter<Key,
+                                          cuco::extent<std::size_t>,
+                                          cuda::thread_scope_device,
+                                          typename TestType::second_type>;
+
+  constexpr int32_t num_blocks = 1'000;
+  constexpr int32_t num_keys   = 2'000;
+  constexpr int32_t num_probe  = 4'000;  // inserted keys first, then disjoint ones
+
+  auto filter_ref = filter_ref_t{num_blocks};
+  auto filter_alt = filter_alt_t{num_blocks};
+
+  thrust::device_vector<Key> keys(num_keys);
+  thrust::sequence(thrust::device, keys.begin(), keys.end());
+  filter_ref.add(keys.begin(), keys.end());
+  filter_alt.add(keys.begin(), keys.end());
+
+  auto const total_words =
+    static_cast<std::size_t>(filter_ref.block_extent()) * filter_ref_t::words_per_block;
+  REQUIRE(thrust::equal(
+    thrust::device, filter_ref.data(), filter_ref.data() + total_words, filter_alt.data()));
+
+  thrust::device_vector<Key> probe(num_probe);
+  thrust::sequence(thrust::device, probe.begin(), probe.end());
+  thrust::device_vector<bool> result_ref(num_probe), result_alt(num_probe);
+  filter_ref.contains(probe.begin(), probe.end(), result_ref.begin());
+  filter_alt.contains(probe.begin(), probe.end(), result_alt.begin());
+  REQUIRE(thrust::equal(thrust::device, result_ref.begin(), result_ref.end(), result_alt.begin()));
+  REQUIRE(thrust::all_of(
+    thrust::device, result_alt.begin(), result_alt.begin() + num_keys, [] __device__(bool b) {
+      return b;
+    }));
 }
 
 TEST_CASE("bloom_filter: bitset is invariant under dynamic vs static cuco::extent", "")
@@ -161,11 +244,11 @@ TEST_CASE("bloom_filter: bitset is invariant under ConditionalAdd", "")
                                           cuco::extent<std::size_t>,
                                           cuda::thread_scope_device,
                                           cuco::bloom_filter_policy<Key>>;
-  using filter_on_t  = cuco::bloom_filter<
-     Key,
-     cuco::extent<std::size_t>,
-     cuda::thread_scope_device,
-     cuco::bloom_filter_policy<Key, cuco::xxhash_64<Key>, 4, 8, 8, 8, 1, 1, 8, true>>;
+  using filter_on_t =
+    cuco::bloom_filter<Key,
+                       cuco::extent<std::size_t>,
+                       cuda::thread_scope_device,
+                       cuco::bloom_filter_policy<Key, cuda::hash<Key>, 4, 8, 8, 8, 1, 1, 8, true>>;
 
   constexpr int32_t num_blocks = 1'000;
   constexpr int32_t num_keys   = 400;
@@ -196,12 +279,12 @@ TEST_CASE("bloom_filter: contains results are invariant under EarlyExitContains"
     cuco::bloom_filter<Key,
                        cuco::extent<std::size_t>,
                        cuda::thread_scope_device,
-                       cuco::bloom_filter_policy<Key, cuco::xxhash_64<Key>, 4, 8, 8, 8, 1, 8, 1>>;
+                       cuco::bloom_filter_policy<Key, cuda::hash<Key>, 4, 8, 8, 8, 1, 8, 1>>;
   using filter_on_t = cuco::bloom_filter<
     Key,
     cuco::extent<std::size_t>,
     cuda::thread_scope_device,
-    cuco::bloom_filter_policy<Key, cuco::xxhash_64<Key>, 4, 8, 8, 8, 1, 8, 1, false, true>>;
+    cuco::bloom_filter_policy<Key, cuda::hash<Key>, 4, 8, 8, 8, 1, 8, 1, false, true>>;
 
   constexpr int32_t num_blocks = 1'000;
   constexpr int32_t num_keys   = 400;
@@ -228,19 +311,7 @@ TEST_CASE("bloom_filter: contains results are invariant under EarlyExitContains"
 
 namespace {
 template <std::uint32_t AddH, std::uint32_t AddV, std::uint32_t ContainsH, std::uint32_t ContainsV>
-using skip_policy = cuco::bloom_filter_policy<int32_t,
-                                              cuco::xxhash_64<int32_t>,
-                                              4,
-                                              8,
-                                              8,
-                                              AddH,
-                                              AddV,
-                                              ContainsH,
-                                              ContainsV,
-                                              false,
-                                              false,
-                                              false,
-                                              true>;
+using skip_policy = layout_policy<8, 8, AddH, AddV, ContainsH, ContainsV, true>;
 }  // namespace
 
 TEST_CASE("bloom_filter: fast_l2_add leaves exactly one word of a key's block untouched", "")
@@ -320,7 +391,7 @@ TEMPLATE_TEST_CASE_SIG(
   "",
   ((class Policy, int SkippedLimit), Policy, SkippedLimit),
   ((cuco::bloom_filter_policy<int32_t,
-                              cuco::xxhash_64<int32_t>,
+                              cuda::hash<int32_t>,
                               8,
                               8,
                               8,
@@ -334,7 +405,7 @@ TEMPLATE_TEST_CASE_SIG(
                               true>),
    4),
   ((cuco::bloom_filter_policy<int32_t,
-                              cuco::xxhash_64<int32_t>,
+                              cuda::hash<int32_t>,
                               8,
                               8,
                               8,
@@ -348,7 +419,7 @@ TEMPLATE_TEST_CASE_SIG(
                               true>),
    4),
   ((cuco::bloom_filter_policy<int32_t,
-                              cuco::xxhash_64<int32_t>,
+                              cuda::hash<int32_t>,
                               8,
                               16,
                               16,
@@ -362,7 +433,7 @@ TEMPLATE_TEST_CASE_SIG(
                               true>),
    4),
   ((cuco::bloom_filter_policy<int32_t,
-                              cuco::xxhash_64<int32_t>,
+                              cuda::hash<int32_t>,
                               4,
                               16,
                               16,
@@ -374,7 +445,35 @@ TEMPLATE_TEST_CASE_SIG(
                               false,
                               false,
                               true>),
-   8))
+   8),
+  ((cuco::bloom_filter_policy<int32_t,
+                              cuda::hash<int32_t>,
+                              4,
+                              16,
+                              16,
+                              1,
+                              16,
+                              1,
+                              16,
+                              false,
+                              false,
+                              false,
+                              true>),
+   8),
+  ((cuco::bloom_filter_policy<int32_t,
+                              cuda::hash<int32_t>,
+                              8,
+                              8,
+                              8,
+                              1,
+                              8,
+                              4,
+                              2,
+                              false,
+                              false,
+                              false,
+                              true>),
+   4))
 {
   using Key = int32_t;
   using filter_t =
@@ -401,19 +500,22 @@ TEMPLATE_TEST_CASE_SIG(
   }
 }
 
-TEST_CASE("bloom_filter: fast_l2_add cooperative bulk add matches the per-key layout on many keys",
-          "")
+using wide_coop_policy = layout_policy<16, 16, 16, 1, 1, 16, true>;
+using wide_ref_policy  = layout_policy<16, 16, 1, 16, 1, 16, true>;
+
+TEMPLATE_TEST_CASE_SIG(
+  "bloom_filter: fast_l2_add cooperative bulk add matches the per-key layout on many keys",
+  "",
+  ((class CoopPolicy, class RefPolicy), CoopPolicy, RefPolicy),
+  (skip_policy<8, 1, 1, 8>, skip_policy<1, 8, 1, 8>),
+  (wide_coop_policy, wide_ref_policy))
 {
   using Key = int32_t;
-  // horizontal 8x1 runs the cooperative (shuffle-first) add; 1x8 is non-cooperative
-  using filter_coop_t = cuco::bloom_filter<Key,
-                                           cuco::extent<std::size_t>,
-                                           cuda::thread_scope_device,
-                                           skip_policy<8, 1, 1, 8>>;
-  using filter_ref_t  = cuco::bloom_filter<Key,
-                                           cuco::extent<std::size_t>,
-                                           cuda::thread_scope_device,
-                                           skip_policy<1, 8, 1, 8>>;
+  // The horizontal layouts use the cooperative (shuffle-first) add. The 1xN layouts do not.
+  using filter_coop_t =
+    cuco::bloom_filter<Key, cuco::extent<std::size_t>, cuda::thread_scope_device, CoopPolicy>;
+  using filter_ref_t =
+    cuco::bloom_filter<Key, cuco::extent<std::size_t>, cuda::thread_scope_device, RefPolicy>;
 
   constexpr std::size_t num_blocks = 1 << 16;
   constexpr int32_t num_keys       = 3'000'017;  // many blocks and a partial last block
@@ -435,9 +537,9 @@ TEST_CASE("bloom_filter: fast_l2_add has no effect on blocks smaller than one se
   using Key = int32_t;
   // 16-byte blocks: 4 x 4-byte words, cooperative add over 4 threads
   using off_policy =
-    cuco::bloom_filter_policy<Key, cuco::xxhash_64<Key>, 4, 4, 4, 4, 1, 1, 4, false, false, false>;
-  using on_policy = cuco::
-    bloom_filter_policy<Key, cuco::xxhash_64<Key>, 4, 4, 4, 4, 1, 1, 4, false, false, false, true>;
+    cuco::bloom_filter_policy<Key, cuda::hash<Key>, 4, 4, 4, 4, 1, 1, 4, false, false, false>;
+  using on_policy =
+    cuco::bloom_filter_policy<Key, cuda::hash<Key>, 4, 4, 4, 4, 1, 1, 4, false, false, false, true>;
   STATIC_REQUIRE(not on_policy::fast_l2_add);
 
   using filter_off_t =

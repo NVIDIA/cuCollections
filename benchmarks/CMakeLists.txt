@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # cmake-format: on
 #=============================================================================
-cmake_minimum_required(VERSION 3.23.1 FATAL_ERROR)
+cmake_minimum_required(VERSION 4.0 FATAL_ERROR)
 
 ###################################################################################################
 ### compiler function #############################################################################
@@ -74,11 +74,6 @@ ConfigureBench(DYNAMIC_MAP_BENCH
   dynamic_map/contains_bench.cu
   dynamic_map/erase_bench.cu
   dynamic_map/retrieve_all_bench.cu)
-
-###################################################################################################
-# - hash function benchmarks ----------------------------------------------------------------------
-ConfigureBench(HASH_FUNCTION_BENCH
-  hash_function/hash_function_bench.cu)
 
 ###################################################################################################
 # - hyperloglog benchmarks -----------------------------------------------------------

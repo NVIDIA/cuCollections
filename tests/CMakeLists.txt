@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # cmake-format: on
 #=============================================================================
-cmake_minimum_required(VERSION 3.23.1 FATAL_ERROR)
+cmake_minimum_required(VERSION 4.0 FATAL_ERROR)
 
 include(CTest)
 
@@ -44,7 +44,6 @@ ConfigureTest(UTILITY_TEST
     utility/next_prime_test.cu
     utility/storage_test.cu
     utility/fast_int_test.cu
-    utility/hash_test.cu
     utility/hash_to_index_test.cu
     utility/probing_scheme_test.cu
     utility/ref_rebind_test.cu)

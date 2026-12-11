@@ -38,7 +38,7 @@ We recommend using [CMake Package Manager (CPM)](https://github.com/TheLartians/
 With CPM, getting `cuCollections` is easy:
 
 ```cmake
-cmake_minimum_required(VERSION 3.23.1 FATAL_ERROR)
+cmake_minimum_required(VERSION 4.0 FATAL_ERROR)
 
 include(path/to/CPM.cmake)
 
@@ -62,6 +62,7 @@ This will take care of downloading `cuCollections` from GitHub and making the he
 ## Requirements
 - NVCC 12.0 or newer
 - C++17
+- CCCL 3.6.0 or newer
 - GPU Architecture: Volta or newer
     - Pascal is partially supported. Any data structures that require blocking algorithms are not supported. See [libcu++](https://nvidia.github.io/libcudacxx/setup/requirements.html#device-architectures) documentation for more details.
 
