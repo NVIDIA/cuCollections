@@ -12,10 +12,19 @@
 #include <cuda/std/functional>
 #include <cuda/std/iterator>
 #include <thrust/device_vector.h>
+#include <thrust/equal.h>
 #include <thrust/execution_policy.h>
 #include <thrust/sort.h>
 
 #include <catch2/catch_template_test_macros.hpp>
+
+template <typename Key, typename Value>
+struct make_pair {
+  __host__ __device__ cuco::pair<Key, Value> operator()(Key i) const
+  {
+    return cuco::pair<Key, Value>{i / 2, i};
+  }
+};
 
 template <typename Map>
 void test_multiplicity_two(Map& map, std::size_t num_items)
@@ -27,10 +36,7 @@ void test_multiplicity_two(Map& map, std::size_t num_items)
 
   auto const keys_begin = cuda::counting_iterator<Key>{0};
   // multiplicity = 2
-  auto const pairs_begin = cuda::make_transform_iterator(
-    keys_begin, cuda::proclaim_return_type<cuco::pair<Key, Value>>([] __device__(auto i) {
-      return cuco::pair<Key, Value>{i / 2, i};
-    }));
+  auto const pairs_begin = cuda::make_transform_iterator(keys_begin, make_pair<Key, Value>{});
 
   thrust::device_vector<cuco::pair<Key, Value>> d_results(num_items);
   auto output_begin = d_results.begin();
@@ -60,13 +66,13 @@ void test_multiplicity_two(Map& map, std::size_t num_items)
         return lhs.second < rhs.second;
       });
 
-    REQUIRE(
-      cuco::test::equal(pairs_begin,
-                        pairs_begin + num_items,
-                        output_begin,
-                        [] __device__(cuco::pair<Key, Value> lhs, cuco::pair<Key, Value> rhs) {
-                          return lhs.first == rhs.first and lhs.second == rhs.second;
-                        }));
+    REQUIRE(thrust::equal(thrust::device,
+                          pairs_begin,
+                          pairs_begin + num_items,
+                          output_begin,
+                          [] __device__(cuco::pair<Key, Value> lhs, cuco::pair<Key, Value> rhs) {
+                            return lhs.first == rhs.first and lhs.second == rhs.second;
+                          }));
   }
 }
 

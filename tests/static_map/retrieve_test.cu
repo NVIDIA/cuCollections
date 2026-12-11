@@ -12,6 +12,7 @@
 #include <cuda/iterator>
 #include <cuda/std/iterator>
 #include <thrust/device_vector.h>
+#include <thrust/equal.h>
 #include <thrust/execution_policy.h>
 #include <thrust/for_each.h>
 #include <thrust/functional.h>
@@ -23,6 +24,14 @@ using size_type = int32_t;
 
 int32_t constexpr SENTINEL = -1;
 
+template <typename Key, typename Value>
+struct make_pair {
+  __host__ __device__ cuco::pair<Key, Value> operator()(size_type i) const
+  {
+    return cuco::pair<Key, Value>{i, i};
+  }
+};
+
 template <typename Map>
 void test_unique_sequence(Map& map, size_type num_keys)
 {
@@ -30,10 +39,8 @@ void test_unique_sequence(Map& map, size_type num_keys)
   using Value = typename Map::mapped_type;
 
   auto keys_begin  = cuda::counting_iterator<Key>{0};
-  auto pairs_begin = cuda::make_transform_iterator(
-    cuda::make_counting_iterator<size_type>(0),
-    cuda::proclaim_return_type<cuco::pair<Key, Value>>(
-      [] __device__(auto i) { return cuco::pair<Key, Value>{i, i}; }));
+  auto pairs_begin = cuda::make_transform_iterator(cuda::make_counting_iterator<size_type>(0),
+                                                   make_pair<Key, Value>{});
 
   thrust::device_vector<cuco::pair<Key, Value>> d_results(num_keys);
   auto output_begin = d_results.begin();
@@ -76,13 +83,13 @@ void test_unique_sequence(Map& map, size_type num_keys)
         return lhs.first < rhs.first;
       });
 
-    REQUIRE(
-      cuco::test::equal(pairs_begin,
-                        pairs_begin + num_keys,
-                        output_begin,
-                        [] __device__(cuco::pair<Key, Value> lhs, cuco::pair<Key, Value> rhs) {
-                          return lhs.first == rhs.first and lhs.second == rhs.second;
-                        }));
+    REQUIRE(thrust::equal(thrust::device,
+                          pairs_begin,
+                          pairs_begin + num_keys,
+                          output_begin,
+                          [] __device__(cuco::pair<Key, Value> lhs, cuco::pair<Key, Value> rhs) {
+                            return lhs.first == rhs.first and lhs.second == rhs.second;
+                          }));
   }
 }
 

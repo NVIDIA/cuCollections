@@ -14,6 +14,7 @@
 #include <thrust/device_vector.h>
 #include <thrust/distance.h>
 #include <thrust/execution_policy.h>
+#include <thrust/logical.h>
 #include <thrust/sequence.h>
 #include <thrust/sort.h>
 #include <thrust/transform.h>
@@ -42,7 +43,8 @@ void test_unique_sequence(Set& set, size_type num_keys)
   SECTION("Non-inserted keys should not be contained.")
   {
     set.contains(keys_begin, keys_begin + num_keys, d_contained.begin());
-    REQUIRE(cuco::test::none_of(d_contained.begin(), d_contained.end(), cuda::std::identity{}));
+    REQUIRE(thrust::none_of(
+      thrust::device, d_contained.begin(), d_contained.end(), cuda::std::identity{}));
   }
 
   set.insert(keys_begin, keys_begin + num_keys);
@@ -50,7 +52,8 @@ void test_unique_sequence(Set& set, size_type num_keys)
   SECTION("All inserted keys should be contained.")
   {
     set.contains(keys_begin, keys_begin + num_keys, d_contained.begin());
-    REQUIRE(cuco::test::all_of(d_contained.begin(), d_contained.end(), cuda::std::identity{}));
+    REQUIRE(thrust::all_of(
+      thrust::device, d_contained.begin(), d_contained.end(), cuda::std::identity{}));
   }
 
   SECTION("Conditional contains should return true on even inputs.")
@@ -63,7 +66,7 @@ void test_unique_sequence(Set& set, size_type num_keys)
     auto gold_iter =
       cuda::make_transform_iterator(cuda::counting_iterator<std::size_t>(0), is_even);
     auto zip = thrust::make_zip_iterator(cuda::std::tuple{d_contained.begin(), gold_iter});
-    REQUIRE(cuco::test::all_of(zip, zip + num_keys, zip_equal));
+    REQUIRE(thrust::all_of(thrust::device, zip, zip + num_keys, zip_equal));
   }
 }
 

@@ -12,6 +12,7 @@
 #include <cuda/std/functional>
 #include <cuda/std/iterator>
 #include <thrust/device_vector.h>
+#include <thrust/equal.h>
 #include <thrust/execution_policy.h>
 #include <thrust/sort.h>
 
@@ -22,6 +23,14 @@ struct custom_key_eq {
   __device__ bool operator()(T const& lhs, T const& rhs) const
   {
     return lhs % 2 == 0 ? lhs == rhs : false;
+  }
+};
+
+template <typename Key, typename Value>
+struct make_gold_pair {
+  __host__ __device__ cuco::pair<Key, Value> operator()(Key i) const
+  {
+    return cuco::pair<Key, Value>{(i / 2) * 2, (i / 2) * 2};
   }
 };
 
@@ -73,17 +82,14 @@ void test_retrieve(Map& map, std::size_t num_items)
         return lhs.second < rhs.second;
       });
 
-    auto const gold_begin = cuda::make_transform_iterator(
-      keys_begin, cuda::proclaim_return_type<cuco::pair<Key, Value>>([] __device__(auto i) {
-        return cuco::pair<Key, Value>{(i / 2) * 2, (i / 2) * 2};
-      }));
-    REQUIRE(
-      cuco::test::equal(gold_begin,
-                        gold_begin + num_gold,
-                        output_begin,
-                        [] __device__(cuco::pair<Key, Value> lhs, cuco::pair<Key, Value> rhs) {
-                          return lhs.first == rhs.first and lhs.second == rhs.second;
-                        }));
+    auto const gold_begin = cuda::make_transform_iterator(keys_begin, make_gold_pair<Key, Value>{});
+    REQUIRE(thrust::equal(thrust::device,
+                          gold_begin,
+                          gold_begin + num_gold,
+                          output_begin,
+                          [] __device__(cuco::pair<Key, Value> lhs, cuco::pair<Key, Value> rhs) {
+                            return lhs.first == rhs.first and lhs.second == rhs.second;
+                          }));
   }
 }
 
