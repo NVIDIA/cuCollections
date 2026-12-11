@@ -24,6 +24,14 @@ using size_type = int32_t;
 
 int32_t constexpr SENTINEL = -1;
 
+template <typename Key, typename Value>
+struct make_pair {
+  __host__ __device__ cuco::pair<Key, Value> operator()(size_type i) const
+  {
+    return cuco::pair<Key, Value>{i, i};
+  }
+};
+
 template <typename Map>
 void test_unique_sequence(Map& map, size_type num_keys)
 {
@@ -31,10 +39,8 @@ void test_unique_sequence(Map& map, size_type num_keys)
   using Value = typename Map::mapped_type;
 
   auto keys_begin  = cuda::counting_iterator<Key>{0};
-  auto pairs_begin = cuda::make_transform_iterator(
-    cuda::make_counting_iterator<size_type>(0),
-    cuda::proclaim_return_type<cuco::pair<Key, Value>>(
-      [] __host__ __device__(size_type i) { return cuco::pair<Key, Value>{i, i}; }));
+  auto pairs_begin = cuda::make_transform_iterator(cuda::make_counting_iterator<size_type>(0),
+                                                   make_pair<Key, Value>{});
 
   thrust::device_vector<cuco::pair<Key, Value>> d_results(num_keys);
   auto output_begin = d_results.begin();

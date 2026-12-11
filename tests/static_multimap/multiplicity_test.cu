@@ -18,6 +18,14 @@
 
 #include <catch2/catch_template_test_macros.hpp>
 
+template <typename Key, typename Value>
+struct make_pair {
+  __host__ __device__ cuco::pair<Key, Value> operator()(Key i) const
+  {
+    return cuco::pair<Key, Value>{i / 2, i};
+  }
+};
+
 template <typename Map>
 void test_multiplicity_two(Map& map, std::size_t num_items)
 {
@@ -28,10 +36,7 @@ void test_multiplicity_two(Map& map, std::size_t num_items)
 
   auto const keys_begin = cuda::counting_iterator<Key>{0};
   // multiplicity = 2
-  auto const pairs_begin = cuda::make_transform_iterator(
-    keys_begin, cuda::proclaim_return_type<cuco::pair<Key, Value>>([] __host__ __device__(Key i) {
-      return cuco::pair<Key, Value>{i / 2, i};
-    }));
+  auto const pairs_begin = cuda::make_transform_iterator(keys_begin, make_pair<Key, Value>{});
 
   thrust::device_vector<cuco::pair<Key, Value>> d_results(num_items);
   auto output_begin = d_results.begin();

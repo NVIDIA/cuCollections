@@ -20,6 +20,10 @@
 
 using size_type = std::size_t;
 
+struct times_two {
+  __host__ __device__ size_type operator()(size_type i) const { return i * 2; }
+};
+
 template <typename Map>
 void test_insert_or_assign(Map& map, size_type num_keys)
 {
@@ -51,9 +55,8 @@ void test_insert_or_assign(Map& map, size_type num_keys)
   thrust::device_vector<Value> d_values(num_keys);
   map.retrieve_all(d_keys.begin(), d_values.begin());
 
-  auto gold_values_begin = cuda::make_transform_iterator(
-    cuda::counting_iterator<size_type>(0),
-    cuda::proclaim_return_type<size_type>([] __host__ __device__(size_type i) { return i * 2; }));
+  auto gold_values_begin =
+    cuda::make_transform_iterator(cuda::counting_iterator<size_type>(0), times_two{});
 
   thrust::sort(thrust::device, d_values.begin(), d_values.end());
   REQUIRE(thrust::equal(thrust::device,

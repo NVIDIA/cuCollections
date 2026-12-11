@@ -25,6 +25,11 @@ using size_type = int32_t;
 
 int32_t constexpr SENTINEL = -1;
 
+template <typename Key>
+struct even_or_sentinel {
+  __host__ __device__ Key operator()(Key i) const { return i % 2 == 0 ? i : Key{SENTINEL}; }
+};
+
 template <typename Set>
 void test_unique_sequence(Set& set, size_type num_keys)
 {
@@ -64,8 +69,7 @@ void test_unique_sequence(Set& set, size_type num_keys)
     auto found_results = thrust::device_vector<Key>(num_keys);
     auto is_even =
       cuda::proclaim_return_type<bool>([] __device__(auto const& i) { return i % 2 == 0; });
-    auto gold_fn = cuda::proclaim_return_type<Key>(
-      [] __host__ __device__(Key i) { return i % 2 == 0 ? static_cast<Key>(i) : Key{SENTINEL}; });
+    auto gold_fn = even_or_sentinel<Key>{};
 
     set.find_if(keys_begin,
                 keys_begin + num_keys,

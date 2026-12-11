@@ -24,6 +24,14 @@ using size_type = int32_t;
 int32_t constexpr KEY_SENTINEL = -1;
 int32_t constexpr VAL_SENTINEL = -2;
 
+template <typename Key, typename Value>
+struct even_or_sentinel {
+  __host__ __device__ Value operator()(Key i) const
+  {
+    return i % 2 == 0 ? static_cast<Value>(i) * 2 : Value{VAL_SENTINEL};
+  }
+};
+
 template <typename Map>
 void test_multimap_find(Map& map, size_type num_keys)
 {
@@ -72,9 +80,7 @@ void test_multimap_find(Map& map, size_type num_keys)
     auto found_results = thrust::device_vector<Key>(num_keys);
     auto is_even =
       cuda::proclaim_return_type<bool>([] __device__(auto const& i) { return i % 2 == 0; });
-    auto gold_fn = cuda::proclaim_return_type<Value>([] __host__ __device__(Key i) {
-      return i % 2 == 0 ? static_cast<Value>(i) * 2 : Value{VAL_SENTINEL};
-    });
+    auto gold_fn = even_or_sentinel<Key, Value>{};
 
     map.find_if(keys_begin,
                 keys_begin + num_keys,

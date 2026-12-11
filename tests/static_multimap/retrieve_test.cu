@@ -26,6 +26,14 @@ struct custom_key_eq {
   }
 };
 
+template <typename Key, typename Value>
+struct make_gold_pair {
+  __host__ __device__ cuco::pair<Key, Value> operator()(Key i) const
+  {
+    return cuco::pair<Key, Value>{(i / 2) * 2, (i / 2) * 2};
+  }
+};
+
 template <typename Map>
 void test_retrieve(Map& map, std::size_t num_items)
 {
@@ -74,10 +82,7 @@ void test_retrieve(Map& map, std::size_t num_items)
         return lhs.second < rhs.second;
       });
 
-    auto const gold_begin = cuda::make_transform_iterator(
-      keys_begin, cuda::proclaim_return_type<cuco::pair<Key, Value>>([] __host__ __device__(Key i) {
-        return cuco::pair<Key, Value>{(i / 2) * 2, (i / 2) * 2};
-      }));
+    auto const gold_begin = cuda::make_transform_iterator(keys_begin, make_gold_pair<Key, Value>{});
     REQUIRE(thrust::equal(thrust::device,
                           gold_begin,
                           gold_begin + num_gold,
