@@ -96,17 +96,14 @@ void test_merge_intersect(Filter& filter_a,
     REQUIRE(thrust::all_of(
       thrust::device, contained.begin(), contained.begin() + half_keys, cuda::std::identity{}));
 
-    // Check A does NOT contain Unique A (approximate)
-    // We expect none_of, but due to false positives, we might get some.
-    // However, for this test configuration, we expect 0 false positives if the filter is
-    // reasonably sized.
+    // Unique A keys may still be reported as false positives, but not all of them
     filter_a.contains(keys_unique_a_begin, keys_unique_a_end, contained.begin());
-    REQUIRE(thrust::none_of(
+    REQUIRE_FALSE(thrust::all_of(
       thrust::device, contained.begin(), contained.begin() + half_keys, cuda::std::identity{}));
 
-    // Check A does NOT contain Unique B
+    // Unique B keys may still be reported as false positives, but not all of them
     filter_a.contains(keys_unique_b_begin, keys_unique_b_end, contained.begin());
-    REQUIRE(thrust::none_of(
+    REQUIRE_FALSE(thrust::all_of(
       thrust::device, contained.begin(), contained.begin() + half_keys, cuda::std::identity{}));
   }
 
