@@ -538,45 +538,11 @@ class operator_impl<
   template <typename Value>
   __device__ void insert_or_assign(Value value) noexcept
   {
-    static_assert(cg_size == 1, "Non-CG operation is incompatible with the current probing scheme");
-
     ref_type& ref_ = static_cast<ref_type&>(*this);
-
-    auto const val = ref_.impl_.heterogeneous_value(value);
-#if defined(CUCO_DEBUG)
-    ref_.impl_.debug_assert_valid_insert_value(val);
-#endif
-    auto const key            = ref_.impl_.extract_key(val);
-    auto const probing_scheme = ref_.impl_.probing_scheme();
-    auto storage_ref          = ref_.impl_.storage_ref();
-    auto probing_iter =
-      probing_scheme.template make_iterator<bucket_size>(key, storage_ref.extent());
-    auto const init_idx = *probing_iter;
-
-    while (true) {
-      auto const bucket_slots = storage_ref[*probing_iter];
-
-      for (auto& slot_content : bucket_slots) {
-        auto const eq_res =
-          ref_.impl_.predicate_.template operator()<is_insert::YES>(key, slot_content.first);
-        auto const intra_bucket_index = cuda::std::distance(bucket_slots.begin(), &slot_content);
-        auto slot_ptr                 = ref_.impl_.get_slot_ptr(*probing_iter, intra_bucket_index);
-
-        // If the key is already in the container, update the payload and return
-        if (eq_res == detail::equal_result::EQUAL) {
-          cuda::atomic_ref<mapped_type, Scope> payload_ref(slot_ptr->second);
-          payload_ref.store(val.second, cuda::memory_order_relaxed);
-          return;
-        }
-        if (eq_res == detail::equal_result::AVAILABLE) {
-          if (attempt_insert_or_assign(slot_ptr, val)) { return; }
-        }
-      }
-      ++probing_iter;
-      if (*probing_iter == init_idx) {
-        CUCO_DEBUG_ASSERT(false, "Probing exhausted the container capacity");
-        return;
-      }
+    if (ref_.impl_.supports_erase()) {
+      this->template insert_or_assign_impl<true>(value);
+    } else {
+      this->template insert_or_assign_impl<false>(value);
     }
   }
 
@@ -597,6 +563,98 @@ class operator_impl<
                                    Value value) noexcept
   {
     ref_type& ref_ = static_cast<ref_type&>(*this);
+    if (ref_.impl_.supports_erase()) {
+      this->template insert_or_assign_impl<true>(group, value);
+    } else {
+      this->template insert_or_assign_impl<false>(group, value);
+    }
+  }
+
+ private:
+  /**
+   * @brief Inserts a key-value pair `{k, v}` if it's not present in the map. Otherwise, assigns `v`
+   * to the mapped_type corresponding to the key `k`.
+   *
+   * @tparam SupportsErase Whether the map has an erased key sentinel
+   * @tparam Value Input type which is convertible to 'value_type'
+   *
+   * @param value The element to insert
+   */
+  template <bool SupportsErase, typename Value>
+  __device__ void insert_or_assign_impl(Value value) noexcept
+  {
+    static_assert(cg_size == 1, "Non-CG operation is incompatible with the current probing scheme");
+
+    ref_type& ref_ = static_cast<ref_type&>(*this);
+
+    auto const val = ref_.impl_.heterogeneous_value(value);
+#if defined(CUCO_DEBUG)
+    ref_.impl_.debug_assert_valid_insert_value(val);
+#endif
+    auto const key            = ref_.impl_.extract_key(val);
+    auto const probing_scheme = ref_.impl_.probing_scheme();
+    auto storage_ref          = ref_.impl_.storage_ref();
+    auto probing_iter =
+      probing_scheme.template make_iterator<bucket_size>(key, storage_ref.extent());
+    auto const init_idx = *probing_iter;
+
+    [[maybe_unused]] bool searched = false;
+    while (true) {
+      auto const bucket_slots = storage_ref[*probing_iter];
+
+      for (auto& slot_content : bucket_slots) {
+        auto const eq_res =
+          ref_.impl_.predicate_.template operator()<is_insert::YES>(key, slot_content.first);
+        auto const intra_bucket_index = cuda::std::distance(bucket_slots.begin(), &slot_content);
+        auto slot_ptr                 = ref_.impl_.get_slot_ptr(*probing_iter, intra_bucket_index);
+
+        // If the key is already in the container, update the payload and return
+        if (eq_res == detail::equal_result::EQUAL) {
+          cuda::atomic_ref<mapped_type, Scope> payload_ref(slot_ptr->second);
+          payload_ref.store(val.second, cuda::memory_order_relaxed);
+          return;
+        }
+        if (eq_res == detail::equal_result::AVAILABLE) {
+          if constexpr (SupportsErase) {
+            // An erased slot can precede an existing key in the probe sequence. Find that key
+            // before reusing the erased slot, otherwise insertion could create a duplicate.
+            if (not searched and ref_.impl_.is_erased(slot_content)) {
+              if (auto const found = ref_.impl_.find(key); found != ref_.impl_.end()) {
+                cuda::atomic_ref<mapped_type, Scope> payload_ref(found->second);
+                payload_ref.store(val.second, cuda::memory_order_relaxed);
+                return;
+              }
+              searched = true;
+            }
+          }
+          auto const expected_key = SupportsErase ? slot_content.first : ref_.empty_key_sentinel();
+          if (attempt_insert_or_assign(slot_ptr, expected_key, val)) { return; }
+        }
+      }
+      ++probing_iter;
+      if (*probing_iter == init_idx) {
+        CUCO_DEBUG_ASSERT(false, "Probing exhausted the container capacity");
+        return;
+      }
+    }
+  }
+
+  /**
+   * @brief Inserts a key-value pair `{k, v}` if it's not present in the map. Otherwise, assigns `v`
+   * to the mapped_type corresponding to the key `k`.
+   *
+   * @tparam SupportsErase Whether the map has an erased key sentinel
+   * @tparam Value Input type which is convertible to 'value_type'
+   * @tparam ParentCG Type of parent Cooperative Group
+   *
+   * @param group The Cooperative Group used to perform group insert
+   * @param value The element to insert
+   */
+  template <bool SupportsErase, typename Value, typename ParentCG>
+  __device__ void insert_or_assign_impl(
+    cooperative_groups::thread_block_tile<cg_size, ParentCG> group, Value value) noexcept
+  {
+    ref_type& ref_ = static_cast<ref_type&>(*this);
 
     auto const val = ref_.impl_.heterogeneous_value(value);
 #if defined(CUCO_DEBUG)
@@ -609,6 +667,7 @@ class operator_impl<
       probing_scheme.template make_iterator<bucket_size>(group, key, storage_ref.extent());
     auto const init_idx = *probing_iter;
 
+    [[maybe_unused]] bool searched = false;
     while (true) {
       auto const bucket_slots = storage_ref[*probing_iter];
 
@@ -642,8 +701,28 @@ class operator_impl<
       auto const group_contains_available = group.ballot(state == detail::equal_result::AVAILABLE);
       if (group_contains_available) {
         auto const src_lane = __ffs(group_contains_available) - 1;
-        auto const status =
-          (group.thread_rank() == src_lane) ? attempt_insert_or_assign(slot_ptr, val) : false;
+        if constexpr (SupportsErase) {
+          // Search past the erased slot before reusing it, as in the scalar overload.
+          auto const is_erased = state == detail::equal_result::AVAILABLE and
+                                 ref_.impl_.is_erased(bucket_slots[intra_bucket_index]);
+          if (not searched and group.shfl(is_erased, src_lane)) {
+            if (auto const found = ref_.impl_.find(group, key); found != ref_.impl_.end()) {
+              if (group.thread_rank() == 0) {
+                cuda::atomic_ref<mapped_type, Scope> payload_ref(found->second);
+                payload_ref.store(val.second, cuda::memory_order_relaxed);
+              }
+              group.sync();
+              return;
+            }
+            searched = true;
+          }
+        }
+        auto status = false;
+        if (group.thread_rank() == src_lane) {
+          auto const expected_key =
+            SupportsErase ? bucket_slots[intra_bucket_index].first : ref_.empty_key_sentinel();
+          status = attempt_insert_or_assign(slot_ptr, expected_key, val);
+        }
 
         // Exit if inserted or assigned
         if (group.shfl(status, src_lane)) { return; }
@@ -657,7 +736,6 @@ class operator_impl<
     }
   }
 
- private:
   /**
    * @brief Attempts to insert an element into a slot or update the matching payload with the given
    * element
@@ -667,16 +745,18 @@ class operator_impl<
    *
    * @tparam Value Input type which is implicitly convertible to 'value_type'
    *
-   * @param group The Cooperative Group used to perform group insert
+   * @param slot Pointer to the slot in memory
+   * @param expected_key Key the slot is expected to hold, the empty or the erased key sentinel
    * @param value The element to insert
    *
    * @return Returns `true` if the given `value` is inserted or `value` has a match in the map.
    */
   template <typename Value>
-  __device__ constexpr bool attempt_insert_or_assign(value_type* slot, Value value) noexcept
+  __device__ constexpr bool attempt_insert_or_assign(value_type* slot,
+                                                     key_type expected_key,
+                                                     Value value) noexcept
   {
-    ref_type& ref_    = static_cast<ref_type&>(*this);
-    auto expected_key = ref_.impl_.empty_slot_sentinel().first;
+    ref_type& ref_ = static_cast<ref_type&>(*this);
 
     cuda::atomic_ref<key_type, Scope> key_ref(slot->first);
     auto const success = key_ref.compare_exchange_strong(

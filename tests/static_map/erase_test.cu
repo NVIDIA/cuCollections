@@ -113,6 +113,12 @@ void test_erase(Map& map, size_type num_keys)
         d_values.end(),
         cuda::make_strided_iterator(cuda::counting_iterator<mapped_type>(2 * (num_kept + 1)), 2)));
     }
+
+    // insert_or_assign assigns to the kept keys and reuses the erased slots for new keys.
+    map.insert_or_assign(kept, pairs_begin + num_keys);
+    REQUIRE(map.size() == num_kept);
+    map.insert_or_assign(pairs_begin, kept);
+    REQUIRE(map.size() == num_keys);
   }
 }
 
