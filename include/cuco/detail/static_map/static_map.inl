@@ -1011,42 +1011,42 @@ void static_map<Key, T, Extent, Scope, KeyEqual, ProbingScheme, Allocator, Stora
       cuco::make_valid_extent<typename shared_map_ref_type::probing_scheme_type,
                               typename shared_map_ref_type::storage_ref_type>(extent_type{});
 
-    auto insert_or_apply_shmem_fn_ptr =
-      cuco::detail::static_map_ns::insert_or_apply_shmem<HasInit,
-                                                         CGSize,
-                                                         shmem_block_size,
-                                                         shared_map_ref_type,
-                                                         InputIt,
-                                                         InitType,
-                                                         OpType,
-                                                         RefType>;
+    // The block-local map must fit in the static shared memory of a block
+    std::size_t constexpr max_shared_memory_bytes = 48 * 1024;
+    if constexpr (sizeof(typename shared_map_ref_type::value_type) * bucket_extent.value() <=
+                  max_shared_memory_bytes) {
+      auto insert_or_apply_shmem_fn_ptr =
+        cuco::detail::static_map_ns::insert_or_apply_shmem<HasInit,
+                                                           CGSize,
+                                                           shmem_block_size,
+                                                           shared_map_ref_type,
+                                                           InputIt,
+                                                           InitType,
+                                                           OpType,
+                                                           RefType>;
 
-    int32_t const max_op_grid_size =
-      cuco::detail::max_occupancy_grid_size(shmem_block_size, insert_or_apply_shmem_fn_ptr, stream);
+      int32_t const max_op_grid_size = cuco::detail::max_occupancy_grid_size(
+        shmem_block_size, insert_or_apply_shmem_fn_ptr, stream);
 
-    int32_t const shmem_default_grid_size =
-      cuco::detail::grid_size(num, CGSize, cuco::detail::default_stride(), shmem_block_size);
+      int32_t const shmem_default_grid_size =
+        cuco::detail::grid_size(num, CGSize, cuco::detail::default_stride(), shmem_block_size);
 
-    auto const shmem_grid_size         = std::min(shmem_default_grid_size, max_op_grid_size);
-    auto const num_elements_per_thread = num / (shmem_grid_size * shmem_block_size);
+      auto const shmem_grid_size         = std::min(shmem_default_grid_size, max_op_grid_size);
+      auto const num_elements_per_thread = num / (shmem_grid_size * shmem_block_size);
 
-    // use shared_memory only if each thread has atleast 3 elements to process
-    if (num_elements_per_thread > 2) {
-      cuco::detail::static_map_ns::
-        insert_or_apply_shmem<HasInit, CGSize, shmem_block_size, shared_map_ref_type>
-        <<<shmem_grid_size, shmem_block_size, 0, stream.get()>>>(
-          first, num, init, op, ref, bucket_extent);
-    } else {
-      cuco::detail::static_map_ns::
-        insert_or_apply<HasInit, CGSize, cuco::detail::default_block_size()>
-        <<<default_grid_size, cuco::detail::default_block_size(), 0, stream.get()>>>(
-          first, num, init, op, ref);
+      // use shared_memory only if each thread has atleast 3 elements to process
+      if (num_elements_per_thread > 2) {
+        cuco::detail::static_map_ns::
+          insert_or_apply_shmem<HasInit, CGSize, shmem_block_size, shared_map_ref_type>
+          <<<shmem_grid_size, shmem_block_size, 0, stream.get()>>>(
+            first, num, init, op, ref, bucket_extent);
+        return;
+      }
     }
-  } else {
-    cuco::detail::static_map_ns::
-      insert_or_apply<HasInit, CGSize, cuco::detail::default_block_size()>
-      <<<default_grid_size, cuco::detail::default_block_size(), 0, stream.get()>>>(
-        first, num, init, op, ref);
   }
+
+  cuco::detail::static_map_ns::insert_or_apply<HasInit, CGSize, cuco::detail::default_block_size()>
+    <<<default_grid_size, cuco::detail::default_block_size(), 0, stream.get()>>>(
+      first, num, init, op, ref);
 }
 }  // namespace cuco
