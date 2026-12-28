@@ -131,7 +131,6 @@ void test_insert_or_apply_shmem(Map& map, size_type num_keys, size_type num_uniq
                         cuda::std::equal_to<Value>{}));
 }
 
-/*
 TEMPLATE_TEST_CASE_SIG(
   "static_map insert_or_apply tests",
   "",
@@ -159,8 +158,8 @@ TEMPLATE_TEST_CASE_SIG(
 #if defined(CUCO_HAS_128BIT_ATOMICS)
     ,
   (__int128_t, __int128_t, cuco::test::probe_sequence::double_hashing, 2),
-  (__int128_t, int64_t,    cuco::test::probe_sequence::double_hashing, 1),
-  (int32_t,    __int128_t, cuco::test::probe_sequence::linear_probing, 2)
+  (__int128_t, int64_t, cuco::test::probe_sequence::double_hashing, 1),
+  (int32_t, __int128_t, cuco::test::probe_sequence::linear_probing, 2)
 #endif
 )
 {
@@ -170,8 +169,9 @@ TEMPLATE_TEST_CASE_SIG(
   using probe = std::conditional_t<
     Probe == cuco::test::probe_sequence::linear_probing,
     cuco::linear_probing<CGSize, cuda::hash<Key, cuda::hash_algorithm::murmurhash3_32>>,
-    cuco::double_hashing<CGSize, cuda::hash<Key, cuda::hash_algorithm::murmurhash3_32>,
-cuda::hash<Key, cuda::hash_algorithm::murmurhash3_32>>>;
+    cuco::double_hashing<CGSize,
+                         cuda::hash<Key, cuda::hash_algorithm::murmurhash3_32>,
+                         cuda::hash<Key, cuda::hash_algorithm::murmurhash3_32>>>;
 
   using map_type = cuco::static_map<Key,
                                     Value,
@@ -219,13 +219,15 @@ TEMPLATE_TEST_CASE_SIG("static_map insert_or_apply all unique keys tests",
 
   constexpr size_type num_keys = 100;
 
-  using map_type = cuco::static_map<Key,
-                                    Value,
-                                    cuco::extent<size_type>,
-                                    cuda::thread_scope_device,
-                                    cuda::std::equal_to<Key>,
-                                    cuco::linear_probing<2, cuda::hash<Key,
-cuda::hash_algorithm::murmurhash3_32>>, cuco::cuda_allocator<cuda::std::byte>, cuco::storage<2>>;
+  using map_type =
+    cuco::static_map<Key,
+                     Value,
+                     cuco::extent<size_type>,
+                     cuda::thread_scope_device,
+                     cuda::std::equal_to<Key>,
+                     cuco::linear_probing<2, cuda::hash<Key, cuda::hash_algorithm::murmurhash3_32>>,
+                     cuco::cuda_allocator<cuda::std::byte>,
+                     cuco::storage<2>>;
 
   SECTION("sentinel equals init; has_init = true")
   {
@@ -248,7 +250,6 @@ cuda::hash_algorithm::murmurhash3_32>>, cuco::cuda_allocator<cuda::std::byte>, c
     test_insert_or_apply<false>(map, num_keys, num_keys, static_cast<Value>(-1));
   }
 }
-*/
 
 TEMPLATE_TEST_CASE_SIG(
   "static_map insert_or_apply shared memory", "", ((typename Key)), (int32_t), (int64_t))
