@@ -365,6 +365,23 @@ class open_addressing_ref_impl
   template <typename Value>
   __device__ bool insert(Value value) noexcept
   {
+    return (not allows_duplicates and this->supports_erase()) ? this->insert<true>(value)
+                                                              : this->insert<false>(value);
+  }
+
+  /**
+   * @brief Inserts an element.
+   *
+   * @tparam SupportsErase Whether the container has an erased key sentinel
+   * @tparam Value Input type which is convertible to 'value_type'
+   *
+   * @param value The element to insert
+   *
+   * @return True if the given element is successfully inserted
+   */
+  template <bool SupportsErase, typename Value>
+  __device__ bool insert(Value value) noexcept
+  {
     static_assert(cg_size == 1, "Non-CG operation is incompatible with the current probing scheme");
 
     auto const val = this->heterogeneous_value(value);
@@ -377,6 +394,7 @@ class open_addressing_ref_impl
       probing_scheme_.template make_iterator<bucket_size>(key, storage_ref_.extent());
     auto const init_idx = *probing_iter;
 
+    [[maybe_unused]] bool searched = false;
     while (true) {
       auto const bucket_slots = storage_ref_[*probing_iter];
 
@@ -389,6 +407,16 @@ class open_addressing_ref_impl
           if (eq_res == detail::equal_result::EQUAL) { return false; }
         }
         if (eq_res == detail::equal_result::AVAILABLE) {
+          if constexpr (SupportsErase and not allows_duplicates) {
+            // An erased slot can precede an existing key in the probe sequence, an empty slot
+            // cannot. Find that key before reusing the erased slot, otherwise insertion could
+            // create a duplicate. One search is enough: concurrent insertions do not move
+            // existing keys.
+            if (not searched and this->is_erased(slot_content)) {
+              if (this->contains(key)) { return false; }
+              searched = true;
+            }
+          }
           auto const intra_bucket_index = cuda::std::distance(bucket_slots.begin(), &slot_content);
           switch (attempt_insert(
             this->get_slot_ptr(*probing_iter, intra_bucket_index), slot_content, val)) {
@@ -436,6 +464,7 @@ class open_addressing_ref_impl
       probing_scheme_.template make_iterator<bucket_size>(group, key, storage_ref_.extent());
     auto const init_idx = *probing_iter;
 
+    [[maybe_unused]] bool searched = false;
     while (true) {
       auto const bucket_slots = storage_ref_[*probing_iter];
 
@@ -470,6 +499,15 @@ class open_addressing_ref_impl
       if (group_contains_available) {
         auto const src_lane = __ffs(group_contains_available) - 1;
         auto status         = insert_result::CONTINUE;
+        if constexpr (SupportsErase and not allows_duplicates) {
+          // Search past the erased slot before reusing it, as in the scalar overload.
+          auto const is_erased = state == detail::equal_result::AVAILABLE and
+                                 this->is_erased(bucket_slots[intra_bucket_index]);
+          if (not searched and group.shfl(is_erased, src_lane)) {
+            if (this->contains(group, key)) { return false; }
+            searched = true;
+          }
+        }
         if (group.thread_rank() == src_lane) {
           if constexpr (SupportsErase) {
             status = attempt_insert(this->get_slot_ptr(*probing_iter, intra_bucket_index),
@@ -520,6 +558,24 @@ class open_addressing_ref_impl
   template <typename Value>
   __device__ cuda::std::pair<iterator, bool> insert_and_find(Value value) noexcept
   {
+    return this->supports_erase() ? this->insert_and_find<true>(value)
+                                  : this->insert_and_find<false>(value);
+  }
+
+  /**
+   * @brief Inserts the given element into the container.
+   *
+   * @tparam SupportsErase Whether the container has an erased key sentinel
+   * @tparam Value Input type which is convertible to 'value_type'
+   *
+   * @param value The element to insert
+   *
+   * @return a pair consisting of an iterator to the element and a bool indicating whether the
+   * insertion is successful or not.
+   */
+  template <bool SupportsErase, typename Value>
+  __device__ cuda::std::pair<iterator, bool> insert_and_find(Value value) noexcept
+  {
     static_assert(cg_size == 1, "Non-CG operation is incompatible with the current probing scheme");
 #if __CUDA_ARCH__ < 700
     // Spinning to ensure that the write to the value part took place requires
@@ -538,6 +594,7 @@ class open_addressing_ref_impl
       probing_scheme_.template make_iterator<bucket_size>(key, storage_ref_.extent());
     auto const init_idx = *probing_iter;
 
+    [[maybe_unused]] bool searched = false;
     while (true) {
       auto const bucket_slots = storage_ref_[*probing_iter];
 
@@ -552,6 +609,16 @@ class open_addressing_ref_impl
           return {iterator{slot_ptr}, false};
         }
         if (eq_res == detail::equal_result::AVAILABLE) {
+          if constexpr (SupportsErase) {
+            // Search past the erased slot before reusing it, as in `insert`.
+            if (not searched and this->is_erased(bucket_slots[i])) {
+              if (auto const found = this->find(key); found != this->end()) {
+                this->maybe_wait_for_payload(found);
+                return {found, false};
+              }
+              searched = true;
+            }
+          }
           switch (this->attempt_insert_stable(slot_ptr, bucket_slots[i], val)) {
             case insert_result::SUCCESS: {
               this->maybe_wait_for_payload(slot_ptr);
@@ -593,6 +660,27 @@ class open_addressing_ref_impl
   __device__ cuda::std::pair<iterator, bool> insert_and_find(
     cooperative_groups::thread_block_tile<cg_size, ParentCG> group, Value value) noexcept
   {
+    return this->supports_erase() ? this->insert_and_find<true>(group, value)
+                                  : this->insert_and_find<false>(group, value);
+  }
+
+  /**
+   * @brief Inserts the given element into the container.
+   *
+   * @tparam SupportsErase Whether the container has an erased key sentinel
+   * @tparam Value Input type which is convertible to 'value_type'
+   * @tparam ParentCG Type of parent Cooperative Group
+   *
+   * @param group The Cooperative Group used to perform group insert_and_find
+   * @param value The element to insert
+   *
+   * @return a pair consisting of an iterator to the element and a bool indicating whether the
+   * insertion is successful or not.
+   */
+  template <bool SupportsErase, typename Value, typename ParentCG>
+  __device__ cuda::std::pair<iterator, bool> insert_and_find(
+    cooperative_groups::thread_block_tile<cg_size, ParentCG> group, Value value) noexcept
+  {
 #if __CUDA_ARCH__ < 700
     // Spinning to ensure that the write to the value part took place requires
     // independent thread scheduling introduced with the Volta architecture.
@@ -610,6 +698,7 @@ class open_addressing_ref_impl
       probing_scheme_.template make_iterator<bucket_size>(group, key, storage_ref_.extent());
     auto const init_idx = *probing_iter;
 
+    [[maybe_unused]] bool searched = false;
     while (true) {
       auto const bucket_slots = storage_ref_[*probing_iter];
 
@@ -640,8 +729,21 @@ class open_addressing_ref_impl
       auto const group_contains_available = group.ballot(state == detail::equal_result::AVAILABLE);
       if (group_contains_available) {
         auto const src_lane = __ffs(group_contains_available) - 1;
-        auto const res      = group.shfl(reinterpret_cast<intptr_t>(slot_ptr), src_lane);
-        auto const status   = [&, target_idx = intra_bucket_index]() {
+        if constexpr (SupportsErase) {
+          // Search past the erased slot before reusing it, as in `insert`.
+          auto const is_erased = state == detail::equal_result::AVAILABLE and
+                                 this->is_erased(bucket_slots[intra_bucket_index]);
+          if (not searched and group.shfl(is_erased, src_lane)) {
+            if (auto const found = this->find(group, key); found != this->end()) {
+              if (group.thread_rank() == 0) { this->maybe_wait_for_payload(found); }
+              group.sync();
+              return {found, false};
+            }
+            searched = true;
+          }
+        }
+        auto const res    = group.shfl(reinterpret_cast<intptr_t>(slot_ptr), src_lane);
+        auto const status = [&, target_idx = intra_bucket_index]() {
           if (group.thread_rank() != src_lane) { return insert_result::CONTINUE; }
           return this->attempt_insert_stable(slot_ptr, bucket_slots[target_idx], val);
         }();
@@ -1695,6 +1797,29 @@ class open_addressing_ref_impl
     } else {
       return this->erased_key_sentinel();
     }
+  }
+
+  /**
+   * @brief Indicates whether the container has an erased key sentinel.
+   *
+   * @return True if the erased key sentinel differs from the empty key sentinel
+   */
+  [[nodiscard]] __device__ constexpr bool supports_erase() const noexcept
+  {
+    return not cuco::detail::bitwise_compare(this->erased_key_sentinel(),
+                                             this->empty_key_sentinel());
+  }
+
+  /**
+   * @brief Indicates whether a slot holds the erased key sentinel.
+   *
+   * @param slot Content of the slot
+   *
+   * @return True if the slot is erased
+   */
+  [[nodiscard]] __device__ constexpr bool is_erased(value_type const& slot) const noexcept
+  {
+    return cuco::detail::bitwise_compare(this->extract_key(slot), this->erased_key_sentinel());
   }
 
   /**

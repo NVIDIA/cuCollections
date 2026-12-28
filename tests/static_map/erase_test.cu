@@ -7,10 +7,12 @@
 
 #include <cuco/detail/__config>
 #include <cuco/static_map.cuh>
+#include <cuco/utility/reduction_functors.cuh>
 
 #include <cuda/functional>
 #include <cuda/iterator>
 #include <thrust/device_vector.h>
+#include <thrust/equal.h>
 #include <thrust/execution_policy.h>
 #include <thrust/logical.h>
 
@@ -73,6 +75,50 @@ void test_erase(Map& map, size_type num_keys)
 
     map.erase(keys_begin + num_keys / 2, keys_begin + num_keys);
     REQUIRE(map.size() == 0);
+  }
+
+  SECTION("Check insert after erase")
+  {
+    auto const num_kept = num_keys / 2;
+    auto const kept     = pairs_begin + num_kept;
+
+    // The kept keys are inserted last, so the keys erased below occupy slots earlier in their
+    // probe sequences.
+    map.insert(pairs_begin, kept);
+    map.insert(kept, pairs_begin + num_keys);
+    map.erase(keys_begin, keys_begin + num_kept);
+
+    // A key stored behind an erased slot is found there instead of being inserted again.
+    REQUIRE(map.insert(kept, pairs_begin + num_keys) == 0);
+    REQUIRE(map.size() == num_kept);
+
+    thrust::device_vector<bool> d_inserted(num_kept);
+    map.insert_and_find(
+      kept, pairs_begin + num_keys, cuda::make_discard_iterator(), d_inserted.begin());
+    REQUIRE(
+      thrust::none_of(thrust::device, d_inserted.begin(), d_inserted.end(), cuda::std::identity{}));
+    REQUIRE(map.size() == num_kept);
+
+    // The block-local map of bulk insert_or_apply does not fit 32-byte slots in shared memory
+    if constexpr (sizeof(typename Map::value_type) <= 16) {
+      map.insert_or_apply(kept, pairs_begin + num_keys, cuco::reduce::plus{});
+      REQUIRE(map.size() == num_kept);
+
+      // Each kept value `x` becomes `2 * x`
+      thrust::device_vector<mapped_type> d_values(num_kept);
+      map.find(keys_begin + num_kept, keys_begin + num_keys, d_values.begin());
+      REQUIRE(thrust::equal(
+        thrust::device,
+        d_values.begin(),
+        d_values.end(),
+        cuda::make_strided_iterator(cuda::counting_iterator<mapped_type>(2 * (num_kept + 1)), 2)));
+    }
+
+    // insert_or_assign assigns to the kept keys and reuses the erased slots for new keys.
+    map.insert_or_assign(kept, pairs_begin + num_keys);
+    REQUIRE(map.size() == num_kept);
+    map.insert_or_assign(pairs_begin, kept);
+    REQUIRE(map.size() == num_keys);
   }
 }
 
