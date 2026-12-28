@@ -924,6 +924,33 @@ class operator_impl<
   __device__ bool insert_or_apply_impl(Value value, Op op)
   {
     ref_type& ref_ = static_cast<ref_type&>(*this);
+    return ref_.impl_.supports_erase()
+             ? ref_.template insert_or_apply_impl<UseDirectApply, true>(value, op)
+             : ref_.template insert_or_apply_impl<UseDirectApply, false>(value, op);
+  }
+
+  /**
+   * @brief Inserts a key-value pair `{k, v}` if it's not present in the map. Otherwise, applies
+   * `Op` binary function to the mapped_type corresponding to the key `k` and the value `v`.
+   *
+   * @tparam UseDirectApply Boolean condition which enables direct apply `op` instead of
+   * wait_for_payload with an atomic_store on an empty slot.
+   * @tparam SupportsErase Whether the map has an erased key sentinel
+   * @tparam Value Input type which is implicitly convertible to 'value_type'
+   * @tparam Op Callable type which is used as apply operation and can be
+   *   called with arguments as Op(cuda::atomic_ref<T, Scope>, T). Op strictly must
+   *   have this signature to atomically apply the operation.
+   *
+   * @param value The element to insert
+   * @param op The callable object to perform binary operation between existing value at the slot
+   *  and the element to insert.
+   *
+   * @return Returns `true` if the given `value` is inserted successfully.
+   */
+  template <bool UseDirectApply, bool SupportsErase, typename Value, typename Op>
+  __device__ bool insert_or_apply_impl(Value value, Op op)
+  {
+    ref_type& ref_ = static_cast<ref_type&>(*this);
 
     auto const val = ref_.impl_.heterogeneous_value(value);
 #if defined(CUCO_DEBUG)
@@ -940,6 +967,7 @@ class operator_impl<
     // wait for payload only when init != sentinel and insert strategy is not `packed_cas`
     auto constexpr wait_for_payload = (not UseDirectApply) and (sizeof(value_type) > 8);
 
+    [[maybe_unused]] bool searched = false;
     while (true) {
       auto const bucket_slots = storage_ref[*probing_iter];
 
@@ -959,6 +987,20 @@ class operator_impl<
           return false;
         }
         if (eq_res == detail::equal_result::AVAILABLE) {
+          if constexpr (SupportsErase) {
+            // An erased slot can precede an existing key in the probe sequence. Find that key
+            // before reusing the erased slot, otherwise insertion could create a duplicate.
+            if (not searched and ref_.impl_.is_erased(slot_content)) {
+              if (auto const found = ref_.impl_.find(key); found != ref_.impl_.end()) {
+                if constexpr (wait_for_payload) {
+                  ref_.impl_.wait_for_payload(found->second, empty_value);
+                }
+                op(cuda::atomic_ref<T, Scope>{found->second}, val.second);
+                return false;
+              }
+              searched = true;
+            }
+          }
           switch (ref_.template attempt_insert_or_apply<UseDirectApply>(
             slot_ptr, slot_content, val, op)) {
             case insert_result::SUCCESS: return true;
@@ -1008,6 +1050,36 @@ class operator_impl<
     cooperative_groups::thread_block_tile<cg_size, ParentCG> group, Value value, Op op)
   {
     ref_type& ref_ = static_cast<ref_type&>(*this);
+    return ref_.impl_.supports_erase()
+             ? ref_.template insert_or_apply_impl<UseDirectApply, true>(group, value, op)
+             : ref_.template insert_or_apply_impl<UseDirectApply, false>(group, value, op);
+  }
+
+  /**
+   * @brief Inserts a key-value pair `{k, v}` if it's not present in the map. Otherwise, applies
+   * `Op` binary function to the mapped_type corresponding to the key `k` and the value `v`.
+   *
+   * @tparam UseDirectApply Boolean condition which enables direct apply `op` instead of
+   * wait_for_payload with an atomic_store on an empty slot.
+   * @tparam SupportsErase Whether the map has an erased key sentinel
+   * @tparam Value Input type which is implicitly convertible to 'value_type'
+   * @tparam Op Callable type which is used as apply operation and can be
+   *   called with arguments as Op(cuda::atomic_ref<T, Scope>, T). Op strictly must
+   *   have this signature to atomically apply the operation.
+   * @tparam ParentCG Type of parent Cooperative Group
+   *
+   * @param group The Cooperative Group used to perform group insert
+   * @param value The element to insert
+   * @param op The callable object to perform binary operation between existing value at the slot
+   *  and the element to insert.
+   *
+   * @return Returns `true` if the given `value` is inserted successfully.
+   */
+  template <bool UseDirectApply, bool SupportsErase, typename Value, typename Op, typename ParentCG>
+  __device__ bool insert_or_apply_impl(
+    cooperative_groups::thread_block_tile<cg_size, ParentCG> group, Value value, Op op)
+  {
+    ref_type& ref_ = static_cast<ref_type&>(*this);
 
     auto const val = ref_.impl_.heterogeneous_value(value);
 #if defined(CUCO_DEBUG)
@@ -1024,6 +1096,7 @@ class operator_impl<
     // wait for payload only when init != sentinel and insert strategy is not `packed_cas`
     auto constexpr wait_for_payload = (not UseDirectApply) and (sizeof(value_type) > 8);
 
+    [[maybe_unused]] bool searched = false;
     while (true) {
       auto const bucket_slots = storage_ref[*probing_iter];
 
@@ -1058,7 +1131,24 @@ class operator_impl<
       auto const group_contains_available = group.ballot(state == detail::equal_result::AVAILABLE);
       if (group_contains_available) {
         auto const src_lane = __ffs(group_contains_available) - 1;
-        auto const status   = [&, target_idx = intra_bucket_index]() {
+        if constexpr (SupportsErase) {
+          // Search past the erased slot before reusing it, as in the scalar overload.
+          auto const is_erased = state == detail::equal_result::AVAILABLE and
+                                 ref_.impl_.is_erased(bucket_slots[intra_bucket_index]);
+          if (not searched and group.shfl(is_erased, src_lane)) {
+            if (auto const found = ref_.impl_.find(group, key); found != ref_.impl_.end()) {
+              if (group.thread_rank() == 0) {
+                if constexpr (wait_for_payload) {
+                  ref_.impl_.wait_for_payload(found->second, empty_value);
+                }
+                op(cuda::atomic_ref<T, Scope>{found->second}, val.second);
+              }
+              return false;
+            }
+            searched = true;
+          }
+        }
+        auto const status = [&, target_idx = intra_bucket_index]() {
           if (group.thread_rank() != src_lane) { return insert_result::CONTINUE; }
           return ref_.attempt_insert_or_apply<UseDirectApply>(
             slot_ptr, bucket_slots[target_idx], val, op);
