@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: Copyright (c) 2023-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-FileCopyrightText: Copyright (c) 2023-2027, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -814,11 +814,7 @@ class open_addressing_impl : private open_addressing_compatible<Key, Value, Prob
     size_type h_num_out;
     CUCO_CUDA_TRY(cuco::detail::memcpy_async(
       &h_num_out, d_num_out, sizeof(size_type), cudaMemcpyDeviceToHost, stream));
-#if CCCL_MAJOR_VERSION > 3 || (CCCL_MAJOR_VERSION == 3 && CCCL_MINOR_VERSION >= 1)
     stream.sync();
-#else
-    stream.wait();
-#endif
 
     temp_allocator.deallocate(d_temp_storage, temp_storage_bytes, stream);
     temp_allocator.deallocate(reinterpret_cast<char*>(d_num_out), sizeof(size_type), stream);
@@ -936,11 +932,7 @@ class open_addressing_impl : private open_addressing_compatible<Key, Value, Prob
     size_type h_count;
     CUCO_CUDA_TRY(cuco::detail::memcpy_async(
       &h_count, d_count, sizeof(size_type), cudaMemcpyDeviceToHost, stream));
-#if CCCL_MAJOR_VERSION > 3 || (CCCL_MAJOR_VERSION == 3 && CCCL_MINOR_VERSION >= 1)
     stream.sync();
-#else
-    stream.wait();
-#endif
 
     temp_allocator.deallocate(d_temp_storage, temp_storage_bytes, stream);
     temp_allocator.deallocate(reinterpret_cast<char*>(d_count), sizeof(size_type), stream);
@@ -964,11 +956,7 @@ class open_addressing_impl : private open_addressing_compatible<Key, Value, Prob
   void rehash(Container const& container, cuda::stream_ref stream)
   {
     this->rehash_async(container, stream);
-#if CCCL_MAJOR_VERSION > 3 || (CCCL_MAJOR_VERSION == 3 && CCCL_MINOR_VERSION >= 1)
     stream.sync();
-#else
-    stream.wait();
-#endif
   }
 
   /**
@@ -997,11 +985,7 @@ class open_addressing_impl : private open_addressing_compatible<Key, Value, Prob
   void rehash(extent_type extent, Container const& container, cuda::stream_ref stream)
   {
     this->rehash_async(extent, container, stream);
-#if CCCL_MAJOR_VERSION > 3 || (CCCL_MAJOR_VERSION == 3 && CCCL_MINOR_VERSION >= 1)
     stream.sync();
-#else
-    stream.wait();
-#endif
   }
 
   /**

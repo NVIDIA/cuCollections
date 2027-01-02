@@ -1,16 +1,18 @@
 /*
- * SPDX-FileCopyrightText: Copyright (c) 2024-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-FileCopyrightText: Copyright (c) 2024-2027, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #include <test_utils.hpp>
 
 #include <cuco/detail/__config>
+#include <cuco/detail/error.hpp>
 #include <cuco/static_multimap.cuh>
 
 #include <cuda/functional>
 #include <cuda/iterator>
 #include <cuda/std/tuple>
+#include <cuda/stream>
 #include <thrust/device_vector.h>
 #include <thrust/execution_policy.h>
 #include <thrust/logical.h>
@@ -43,6 +45,18 @@ void test_insert(Map& map, std::size_t num_keys)
   SECTION("All inserted keys should be contained.")
   {
     map.contains(keys_begin, keys_begin + num_keys, d_contained.begin());
+    REQUIRE(thrust::all_of(
+      thrust::device, d_contained.begin(), d_contained.end(), cuda::std::identity{}));
+  }
+
+  SECTION("contains synchronizes the supplied non-default stream.")
+  {
+    cudaStream_t handle;
+    CUCO_CUDA_TRY(cudaStreamCreateWithFlags(&handle, cudaStreamNonBlocking));
+    auto const stream = cuda::stream::from_native_handle(handle);
+
+    map.contains(keys_begin, keys_begin + num_keys, d_contained.begin(), stream);
+    REQUIRE(stream.is_done());
     REQUIRE(thrust::all_of(
       thrust::device, d_contained.begin(), d_contained.end(), cuda::std::identity{}));
   }
