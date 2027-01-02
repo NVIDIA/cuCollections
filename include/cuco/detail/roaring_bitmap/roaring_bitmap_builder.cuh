@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-FileCopyrightText: Copyright (c) 2026-2027, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -372,11 +372,7 @@ class roaring_bitmap_builder {
       &host_state, state, sizeof(host_state), cudaMemcpyDeviceToHost, stream_));
     // The serialized allocation size depends on device-computed container cardinalities. This is
     // the only synchronization required before final storage can be allocated.
-#if CCCL_MAJOR_VERSION > 3 || (CCCL_MAJOR_VERSION == 3 && CCCL_MINOR_VERSION >= 1)
     stream_.sync();
-#else
-    stream_.wait();
-#endif
 
     CUCO_EXPECTS(host_state.num_containers >= 0 &&
                    host_state.num_containers <= metadata_type::max_num_containers,

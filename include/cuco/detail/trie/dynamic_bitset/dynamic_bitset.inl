@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: Copyright (c) 2023-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-FileCopyrightText: Copyright (c) 2023-2027, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -200,11 +200,7 @@ constexpr void dynamic_bitset<Allocator>::build_ranks_and_selects(
   size_type num_selects{};
   CUCO_CUDA_TRY(
     cudaMemcpyAsync(&num_selects, d_sum, sizeof(size_type), cudaMemcpyDeviceToHost, stream.get()));
-#if CCCL_MAJOR_VERSION > 3 || (CCCL_MAJOR_VERSION == 3 && CCCL_MINOR_VERSION >= 1)
   stream.sync();
-#else
-  stream.wait();
-#endif
   temp_allocator.deallocate(thrust::device_ptr<char>{reinterpret_cast<char*>(d_sum)},
                             sizeof(size_type));
   temp_allocator.deallocate(d_temp_storage, temp_storage_bytes);

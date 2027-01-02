@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: Copyright (c) 2025-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-FileCopyrightText: Copyright (c) 2025-2027, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -51,11 +51,7 @@ class roaring_bitmap_impl<cuda::std::uint32_t> {
                          cuda::stream_ref stream = cuda::stream_ref{cudaStream_t{nullptr}}) const
   {
     this->contains_async(first, last, contained, stream);
-#if CCCL_MAJOR_VERSION > 3 || (CCCL_MAJOR_VERSION == 3 && CCCL_MINOR_VERSION >= 1)
     stream.sync();
-#else
-    stream.wait();
-#endif
   }
 
   template <class InputIt, class OutputIt>
@@ -299,11 +295,7 @@ class roaring_bitmap_impl<cuda::std::uint64_t> {
                          cuda::stream_ref stream = cuda::stream_ref{cudaStream_t{nullptr}}) const
   {
     this->contains_async(first, last, contained, stream);
-#if CCCL_MAJOR_VERSION > 3 || (CCCL_MAJOR_VERSION == 3 && CCCL_MINOR_VERSION >= 1)
     stream.sync();
-#else
-    stream.wait();
-#endif
   }
 
   template <class InputIt, class OutputIt>
